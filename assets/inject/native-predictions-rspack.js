@@ -160,14 +160,18 @@
     let active = null;
     let disposed = false;
     let manual = false, profile, channel, listening = false;
-    let cache, keep = false;
+    let cache, keep = false, compact = false;
+
+    const profileKey = options => JSON.stringify([options?.source, api.state.settings?.nativePredictionsProvider]);
 
     function configure() {
       const options = host.options?.();
       const nextManual = options?.manual === true;
-      const nextProfile = JSON.stringify([options?.source, api.state.settings?.nativePredictionsProvider]);
+      const nextProfile = profileKey(options);
       const nextKeep = options?.cache === true && !!options.source;
-      if (manual === nextManual && profile === nextProfile && keep === nextKeep) return;
+      const nextCompact = options?.compact === true;
+      if (manual === nextManual && profile === nextProfile && keep === nextKeep && compact === nextCompact) return;
+      compact = nextCompact;
       detach();
       manual = nextManual;
       keep = nextKeep;
@@ -188,7 +192,7 @@
       profile = nextProfile;
       channel?.close();
       channel = null;
-      if ((manual || keep) && root.BroadcastChannel) {
+      if ((manual || keep || compact) && root.BroadcastChannel) {
         try {
           channel = new root.BroadcastChannel("cpp:predictions:" + profile);
           channel.onmessage = ({ data }) => {
@@ -234,6 +238,10 @@
 
     function valid(a, turn) {
       if (active !== a || !enabled() || !native.enabled(a.scope) || !editorAvailable(a) || !a.controller.view.editable) return false;
+      // 设置可能先于下一次扫描或切换通知更新。发请求和显示结果都须确认仍属当前档案。
+      const options = host.options?.();
+      if (profileKey(options) !== profile || compact !== (options?.compact === true) ||
+          manual !== (options?.manual === true) || keep !== (options?.cache === true && !!options.source)) return false;
       const here = current();
       const target = native.target(a.scope);
       return here?.editor === a.editor && here.id === a.id && target?.hostId === "local"
@@ -320,7 +328,27 @@
         const client = await root.__codexPlusResolveLocalHostClient?.();
         if (!client || !live()) return;
         const target = { hostId: "local", threadId: a.id, latestTurnId: turn, generationTrigger: refresh ? "catch_up" : "live" };
-        const result = await api.sampleLocal(client, target, abort.signal, live, { refresh });
+        const opts = { refresh };
+        if (compact) {
+          const route = { ...host.options() };
+          const provider = api.state.settings.nativePredictionsProvider;
+          if (!route.managed || !route.source || !route.compact || !ctx.llm?.complete ||
+              !root.__codexPlusCompactPrediction) {
+            a.failed = true;
+            return api.diagnostic("compact_unavailable");
+          }
+          opts.compact = ({ thread, current }) => root.__codexPlusCompactPrediction({
+            thread, target, client, current, previous: a.shown?.text,
+            complete(params) {
+              const next = host.options();
+              if (!current() || !next?.compact || !next.managed || next.source !== route.source) return null;
+              return ctx.llm.complete({ ...params, nativePredictionRoute: {
+                source: route.source, provider, model: thread.model,
+              } });
+            },
+          });
+        }
+        const result = await api.sampleLocal(client, target, abort.signal, live, opts);
         if (!live()) return;
         if (!result?.text || result.sourceThreadId !== a.id || result.sourceTurnId !== turn ||
             result.text === (a.shown ?? a.hiddenResult)?.text) {
@@ -356,7 +384,7 @@
         return predict(a, turn, refresh, abort);
       };
       try {
-        if ((manual || keep) && root.navigator?.locks?.request) {
+        if ((manual || keep || compact) && root.navigator?.locks?.request) {
           await root.navigator.locks.request("cpp:prediction:" + a.id + ":" + turn, { ifAvailable: true },
             lock => lock ? run() : api.diagnostic("prediction_busy"));
         } else await run();

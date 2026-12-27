@@ -2694,6 +2694,8 @@ export const EN_PLAIN: Record<string, string> = {
   "没有找到 Codex 应用，请先安装 Codex": "Codex app not found. Install Codex first.",
   "Codex 暂未接入，无法从这里启动": "Codex isn't set up yet, so it can't be launched from here",
   "原生输入预测（实验）": "Native composer predictions (experimental)",
+  "使用精简上下文预测": "Predict with shorter context",
+  "默认关闭。新版输入框改用会话模型，将最近 32 轮内过滤后的问答摘录（最多 32,000 字）另发给当前供应商，可能计费，过滤无法保证完全脱敏。限 Codex++ 管理的单一 Responses 供应商，校验失败时不发请求。": "Off by default. In the new composer, resend filtered excerpts from up to 32 turns (32,000 characters) to the current provider and conversation model. Charges may apply. Filtering may miss sensitive data. Requires one verified Codex++ managed Responses provider.",
   "在本机保留未采纳的预测": "Keep unused predictions on this device",
   "默认关闭。新版输入框按供应商和对话在本机加密保留一条建议，无固定过期时间。采纳或新回合后失效，恢复不消耗额度。关闭后停止读写，已有记录保留。": "Off by default. The new composer encrypts one unused suggestion per provider and conversation locally without a fixed expiry. Acceptance or a new turn invalidates it. Restoring uses no quota. Disabling leaves existing records on this device.",
   "手动生成或刷新预测": "Generate or refresh predictions manually",

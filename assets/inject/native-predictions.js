@@ -462,7 +462,7 @@
     const finish = (message) => {
       if (entry.done) return;
       if (message?.error) {
-        if (unsupportedError(message.error)) {
+        if (!details?.compact && unsupportedError(message.error)) {
           state.unsupported = true;
           diagnostic("sample_unsupported", { code: message.error.code ?? null });
         } else {
@@ -518,6 +518,9 @@
       diagnostic("sample_started", { trigger: target.generationTrigger });
       Promise.resolve().then(() => {
         if (entry.done || !details.isCurrent()) return null;
+        if (details.compact) {
+          return details.compact({ thread: details.thread, current: () => !entry.done && details.isCurrent() });
+        }
         return details.client.sendRequest("thread/sample", { ...params, threadSource: "composer_predictions" }, { timeoutMs: sampleDeadlineMs });
       }).then(result => finish({ result }), error => finish({ error: error ?? {} }));
       return entry;
@@ -623,7 +626,7 @@
   }
 
   // Rspack 只走已核实的本机客户端。完成通知可能早于 host 空闲，短暂重读元数据，采样只发一次。
-  async function sampleLocal(client, target, signal, isCurrent, { refresh = false, restore } = {}) {
+  async function sampleLocal(client, target, signal, isCurrent, { refresh = false, restore, compact } = {}) {
     const provider = state.settings?.nativePredictionsProvider;
     const valid = () => runtime.relax(target.hostId) && state.settings?.nativePredictionsProvider === provider
       && state.preference === true && !signal.aborted && isCurrent();
@@ -646,7 +649,7 @@
         const key = target.threadId + "\u0000" + target.latestTurnId;
         // 只有主动刷新能替换已经结束的请求。刷新期间旧灰字仍由原生插件持有。
         if (refresh && state.samples.get(key)?.done) state.samples.delete(key);
-        return sample(target, signal, { client, model: thread.model, isCurrent: valid });
+        return sample(target, signal, { client, thread, compact, model: thread.model, isCurrent: valid });
       }
       if (thread.status?.type !== "active" || thread.status.activeFlags?.length !== 0) break;
     }

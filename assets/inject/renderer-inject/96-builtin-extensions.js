@@ -71,11 +71,19 @@
       { id: "native-predictions", name: "原生输入预测", apply(ctx) {
         window.__codexPlusNativePredictionsRspack?.install(ctx, {
           resolveRuntime: codexRspackRuntime,
-          options: () => ({
-            manual: codexPlusBackendSettings.codexAppPredictionManual === true,
-            cache: codexPlusBackendSettings.codexAppPredictionCache === true,
-            source: codexPlusBackendSettings.modelCatalogSourceIdentity,
-          }),
+          options() {
+            const s = codexPlusBackendSettings;
+            const profile = s.activeRelayProfilePublic;
+            return {
+              manual: s.codexAppPredictionManual === true,
+              cache: s.codexAppPredictionCache === true,
+              source: s.modelCatalogSourceIdentity,
+              compact: s.codexAppPredictionCompact === true,
+              managed: s.relayProfilesEnabled === true && profile?.aggregate === false &&
+                ["pureApi", "mixedApi"].includes(profile.relayMode) && profile.protocol === "responses" &&
+                s.activeRelayCodexProvider === s.nativePredictionsProvider,
+            };
+          },
         });
       } },
       { id: "reported-usage-compaction", name: "按上报用量判断压缩（实验）" },
