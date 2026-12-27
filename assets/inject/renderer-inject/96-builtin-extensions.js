@@ -73,6 +73,7 @@
           resolveRuntime: codexRspackRuntime,
           options: () => ({
             manual: codexPlusBackendSettings.codexAppPredictionManual === true,
+            cache: codexPlusBackendSettings.codexAppPredictionCache === true,
             source: codexPlusBackendSettings.modelCatalogSourceIdentity,
           }),
         });

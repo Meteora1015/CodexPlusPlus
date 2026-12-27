@@ -376,3 +376,132 @@ test("自动完成与手动共享锁，遇到忙碌窗口不排队，切换时�
   assert.deepEqual(h.displayed, []);
   assert.equal(h.calls.length, 2);
 });
+
+function saved(storage, manual = false) {
+  const h = harness({ cache: true, manual, source: "profile" });
+  h.window.__codexPlusCreatePredictionCache = () => ({
+    snapshot: id => storage.get(id) ?? null,
+    changed: key => key,
+    read: async (_, turn, row) => row.turn === turn ? row.text : null,
+    async write(id, turn, text, revision, live) {
+      if (!live() || (storage.get(id) ?? null) !== revision) return false;
+      storage.set(id, { turn, text });
+      return true;
+    },
+    dropTurn(id, turn) {
+      if (storage.get(id)?.turn === turn) storage.delete(id);
+    },
+    drop(id, revision) {
+      if (revision === undefined || storage.get(id) === revision) storage.delete(id);
+    },
+  });
+  h.surface.anchor = h.node();
+  h.install();
+  return h;
+}
+
+test("只开本机保留可自动保存，重开不计费，原生 Tab 确认草稿后清除", async () => {
+  const storage = new Map();
+  const first = saved(storage);
+  first.complete();
+  await flush();
+  assert.equal(first.nodes.size, 0);
+  assert.equal(storage.get("thread").text, "请补充边界测试");
+  first.handlers.dispose();
+  const h = saved(storage);
+  h.setTurn("completed");
+  await flush();
+  assert.deepEqual(h.calls.map(c => c.method), ["thread/read"]);
+  assert.deepEqual(h.displayed, ["请补充边界测试"]);
+  const event = { key: "Tab" };
+  h.handlers.keydown(event);
+  await Promise.resolve();
+  assert.equal(storage.size, 1);
+  event.defaultPrevented = true;
+  h.doc.textContent = h.displayed[0];
+  h.handlers.scan();
+  h.checks.forEach(fn => fn());
+  assert.equal(storage.size, 0);
+  h.doc.textContent = "";
+  h.handlers.scan();
+  await flush();
+  assert.equal(h.displayed.length, 1);
+});
+
+test("恢复校验供应商和末轮，拒绝命令，恢复失败后点击仅重读本机", async () => {
+  for (const kind of ["provider", "wrongTurn", "command", "busy", "unavailable"]) {
+    const storage = new Map([["thread", { turn: kind === "wrongTurn" ? "old" : "next", text: kind === "command" ? "/new" : "旧建议" }]]);
+    const h = saved(storage, true);
+    if (kind === "provider") h.thread.modelProvider = "openai";
+    if (kind === "unavailable") h.window.__codexPlusResolveLocalHostClient = () => null;
+    if (kind === "busy") h.thread.status = { type: "active", activeFlags: ["waitingOnApproval"] };
+    h.setTurn("completed");
+    await flush();
+    assert.deepEqual(h.displayed, [], kind);
+    if (kind !== "wrongTurn") h.click();
+    await flush();
+    assert.ok(h.calls.every(c => c.method === "thread/read"));
+    h.handlers.dispose();
+  }
+});
+
+test("刷新失败或跨窗口采纳后不覆盖记录，不重发自动请求", async () => {
+  const storage = new Map([["thread", { turn: "next", text: "旧建议" }]]);
+  const h = saved(storage, true);
+  h.setTurn("completed");
+  await flush();
+  h.client.sample = () => response(null);
+  h.click();
+  await flush();
+  assert.equal(storage.get("thread").text, "旧建议");
+  const { promise, resolve } = Promise.withResolvers();
+  h.client.sample = () => promise;
+  h.click();
+  await flush();
+  storage.clear();
+  h.handlers.storage({ key: "thread" });
+  resolve(response("迟到的建议"));
+  await flush();
+  assert.equal(storage.size, 0);
+  assert.deepEqual(h.displayed, ["旧建议"]);
+  assert.equal(h.calls.filter(c => c.method === "thread/sample").length, 2);
+});
+
+test("迟到的回合开始通知保留另一窗口的新预测，恢复后可立即刷新", async () => {
+  const storage = new Map([["thread", { turn: "next", text: "新建议" }]]);
+  const h = saved(storage, true);
+  h.complete();
+  await flush();
+  assert.deepEqual(h.displayed, ["新建议"]);
+  assert.equal([...h.nodes][0].disabled, false);
+  assert.deepEqual(h.calls.map(c => c.method), ["thread/read"]);
+  assert.equal(storage.size, 1);
+});
+
+test("上一轮的删除通知迟到时，不取消当前窗口正在生成的预测", async () => {
+  const storage = new Map();
+  const h = saved(storage);
+  const { promise, resolve } = Promise.withResolvers();
+  h.client.sample = () => promise;
+  h.complete();
+  await flush();
+  h.handlers.storage({ key: "thread", newValue: null });
+  resolve(response("新预测"));
+  await flush();
+  assert.deepEqual(h.displayed, ["新预测"]);
+  assert.equal(storage.get("thread").text, "新预测");
+});
+
+test("新回合使缓存失效，关闭保留停止读取，不要求开启手动刷新", async () => {
+  const storage = new Map([["thread", { turn: "old", text: "上轮" }]]);
+  const h = saved(storage);
+  h.setTurn("inProgress");
+  assert.equal(storage.size, 0);
+  h.options.cache = false;
+  h.handlers.scan();
+  storage.set("thread", { turn: "next", text: "测试" });
+  h.setTurn("completed");
+  await flush();
+  assert.equal(storage.get("thread").text, "测试");
+  assert.deepEqual(h.displayed, ["请补充边界测试"]);
+});
